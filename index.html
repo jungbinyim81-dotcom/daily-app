@@ -1429,7 +1429,7 @@
 
     <!-- App Info -->
     <div class="settings-section" style="text-align:center;">
-      <p style="font-size:13px;color:var(--text-light);">일일 체크리스트 v4.0 (실행 레버 분석 + 새록 복기)</p>
+      <p style="font-size:13px;color:var(--text-light);">일일 체크리스트 v4.1 (월계획 기기간 동기화 수정)</p>
       <p style="font-size:12px;color:var(--text-light);margin-top:4px;">PWA - 오프라인 지원</p>
     </div>
   </div>
@@ -1638,7 +1638,9 @@
             monthlyPlanItems = remoteItems;
             localStorage.setItem(MONTHLY_PLAN_PREFIX + ym, JSON.stringify(monthlyPlanItems));
           } else {
+            // 서버는 비었고 이 기기에만 있으면 서버로 올려 다른 기기와 공유
             monthlyPlanItems = localItems;
+            saveMonthlyPlanData();
           }
           renderMonthlyPlan();
           return;

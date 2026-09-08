@@ -47,6 +47,17 @@ function setupSheets() {
 }
 
 /**
+ * 연월 값 정규화 — 시트가 '2026-09'를 날짜로 자동변환해도 문자열 비교가 되도록
+ */
+function normalizeYearMonth(v) {
+  if (!v) return '';
+  if (v instanceof Date) return Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM');
+  const s = String(v).trim();
+  const m = s.match(/^(\d{4})[-./](\d{1,2})/);
+  return m ? m[1] + '-' + m[2].padStart(2, '0') : s;
+}
+
+/**
  * 고유 ID 생성
  */
 function generateId() {
@@ -326,14 +337,14 @@ function getMonthlyPlan(yearMonth) {
   }
 
   const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
-  const items = data
-    .filter(row => row[0] === yearMonth)
+  const items = dedupeById(data
+    .filter(row => normalizeYearMonth(row[0]) === yearMonth)
     .map(row => ({
       name: row[1],
       done: row[2] === true || row[2] === 'TRUE',
       order: row[3],
       id: row[4]
-    }))
+    })))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   return { yearMonth: yearMonth, items: items };
@@ -366,7 +377,7 @@ function saveMonthlyPlanLocked(yearMonth, items) {
     const rowsToDelete = [];
 
     for (let i = data.length - 1; i >= 0; i--) {
-      if (data[i][0] === yearMonth) {
+      if (normalizeYearMonth(data[i][0]) === yearMonth) {
         rowsToDelete.push(i + 2);
       }
     }
@@ -386,7 +397,10 @@ function saveMonthlyPlanLocked(yearMonth, items) {
       item.id || generateId()
     ]);
 
-    sheet.getRange(sheet.getLastRow() + 1, 1, newRows.length, 5).setValues(newRows);
+    const startRow = sheet.getLastRow() + 1;
+    // 연월 열을 텍스트 서식으로 고정 — 날짜 자동변환 방지
+    sheet.getRange(startRow, 1, newRows.length, 1).setNumberFormat('@');
+    sheet.getRange(startRow, 1, newRows.length, 5).setValues(newRows);
   }
 
   return { success: true, yearMonth: yearMonth, count: items.length };
