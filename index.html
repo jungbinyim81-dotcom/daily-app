@@ -445,18 +445,17 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 20px;
       height: 20px;
-      border-radius: 50%;
+      padding: 0 7px;
+      border-radius: 10px;
       font-size: 11px;
       font-weight: 700;
       color: white;
       flex-shrink: 0;
     }
 
-    .priority-badge.A { background: #E74C3C; }
-    .priority-badge.B { background: #E67E22; }
-    .priority-badge.C { background: #3498DB; }
+    .priority-badge.work { background: var(--primary); }
+    .priority-badge.personal { background: #27AE60; }
 
     /* Item content */
     .item-content {
@@ -657,9 +656,10 @@
     }
 
     .priority-btn {
-      width: 32px;
+      min-width: 48px;
       height: 32px;
-      border-radius: 50%;
+      padding: 0 12px;
+      border-radius: 16px;
       border: 2px solid var(--border);
       background: none;
       font-size: 13px;
@@ -669,9 +669,8 @@
       transition: all 0.15s;
     }
 
-    .priority-btn[data-priority="A"].active { background: #E74C3C; border-color: #E74C3C; color: white; }
-    .priority-btn[data-priority="B"].active { background: #E67E22; border-color: #E67E22; color: white; }
-    .priority-btn[data-priority="C"].active { background: #3498DB; border-color: #3498DB; color: white; }
+    .priority-btn[data-priority="업무"].active { background: var(--primary); border-color: var(--primary); color: white; }
+    .priority-btn[data-priority="개인"].active { background: #27AE60; border-color: #27AE60; color: white; }
 
     .add-btn {
       padding: 8px 16px;
@@ -846,9 +845,9 @@
 
     .prio-tag {
       display: inline-flex;
-      width: 20px;
       height: 20px;
-      border-radius: 6px;
+      padding: 0 7px;
+      border-radius: 10px;
       align-items: center;
       justify-content: center;
       color: white;
@@ -857,10 +856,8 @@
       margin-right: 6px;
     }
 
-    .prio-tag.A { background: var(--danger); }
-    .prio-tag.B { background: #F39C12; }
-    .prio-tag.C { background: var(--primary); }
-    .prio-tag.N { background: #95A5A6; }
+    .prio-tag.work { background: var(--primary); }
+    .prio-tag.personal { background: #27AE60; }
 
     /* 일별 추이 세로 바 차트 */
     .day-chart {
@@ -1383,9 +1380,8 @@
           <span class="until-label">까지</span>
         </div>
         <div class="priority-group">
-          <button class="priority-btn" data-priority="A" onclick="togglePriority('A')">A</button>
-          <button class="priority-btn" data-priority="B" onclick="togglePriority('B')">B</button>
-          <button class="priority-btn" data-priority="C" onclick="togglePriority('C')">C</button>
+          <button class="priority-btn" data-priority="업무" onclick="togglePriority('업무')">업무</button>
+          <button class="priority-btn" data-priority="개인" onclick="togglePriority('개인')">개인</button>
         </div>
         <button class="add-btn" onclick="addItem()">추가</button>
       </div>
@@ -1429,7 +1425,7 @@
 
     <!-- App Info -->
     <div class="settings-section" style="text-align:center;">
-      <p style="font-size:13px;color:var(--text-light);">일일 체크리스트 v4.1 (월계획 기기간 동기화 수정)</p>
+      <p style="font-size:13px;color:var(--text-light);">일일 체크리스트 v4.2 (A/B/C 등급 → 업무/개인 분류)</p>
       <p style="font-size:12px;color:var(--text-light);margin-top:4px;">PWA - 오프라인 지원</p>
     </div>
   </div>
@@ -1836,8 +1832,17 @@
     }
 
     // 항목 리스트의 마감시간을 일괄 정규화
+    // 분류(업무/개인) — 미선택 시 항목명으로 자동 판별, 옛 A/B/C 등급·미지정은 항목명 기준으로 변환
+    const CATEGORY_CLASS = { '업무': 'work', '개인': 'personal' };
+    function autoCategory(name) {
+      return CATEGORIES.find(c => c.key === '업무').re.test(String(name || '')) ? '업무' : '개인';
+    }
+    function migrateCategory(it) {
+      return CATEGORY_CLASS[it.priority] ? it.priority : autoCategory(it.name);
+    }
+
     function normalizeItems(items) {
-      return (items || []).map(it => Object.assign({}, it, { deadline: normalizeTime(it.deadline) }));
+      return (items || []).map(it => Object.assign({}, it, { deadline: normalizeTime(it.deadline), priority: migrateCategory(it) }));
     }
 
     // ==========================================
@@ -1860,7 +1865,7 @@
             checklistItems = remoteItems;
             saveLocalChecklist(dateStr, checklistItems);
           } else {
-            checklistItems = localItems;
+            checklistItems = normalizeItems(localItems);
           }
           renderChecklist();
           return;
@@ -1872,9 +1877,9 @@
       renderChecklist();
     }
 
-    // 정렬: 1) 마감시간 이른 순(시간 없는 항목은 아래) 2) 등급 A>B>C 3) 입력순
+    // 정렬: 1) 마감시간 이른 순(시간 없는 항목은 아래) 2) 업무 > 개인 3) 입력순
     function sortChecklistItems() {
-      const priorityOrder = { A: 1, B: 2, C: 3 };
+      const priorityOrder = { '업무': 1, '개인': 2 };
       checklistItems.sort((a, b) => {
         const da = deadlineMinutes(a);
         const db = deadlineMinutes(b);
@@ -1905,8 +1910,8 @@
     }
 
     function renderItem(item) {
-      const priorityBadge = item.priority
-        ? `<span class="priority-badge ${item.priority}">${item.priority}</span>`
+      const priorityBadge = CATEGORY_CLASS[item.priority]
+        ? `<span class="priority-badge ${CATEGORY_CLASS[item.priority]}">${item.priority}</span>`
         : '';
 
       let deadlineHtml = '';
@@ -1930,7 +1935,7 @@
       `;
     }
 
-    // 인라인 수정 폼 (내용/시간/등급 모두 수정)
+    // 인라인 수정 폼 (내용/시간/분류 모두 수정)
     function renderEditForm(item) {
       const time = normalizeTime(item.deadline) || '';
       const prioBtn = (p) => `<button class="priority-btn${editPriority === p ? ' active' : ''}" data-priority="${p}" onclick="toggleEditPriority('${p}')">${p}</button>`;
@@ -1949,7 +1954,7 @@
                 <span class="until-label">까지</span>
               </div>
               <div class="priority-group">
-                ${prioBtn('A')}${prioBtn('B')}${prioBtn('C')}
+                ${prioBtn('업무')}${prioBtn('개인')}
               </div>
             </div>
             <div class="edit-row">
@@ -1967,7 +1972,7 @@
       const item = checklistItems.find(i => i.id === id);
       if (!item) return;
       editingId = id;
-      editPriority = item.priority || null;
+      editPriority = CATEGORY_CLASS[item.priority] ? item.priority : null;
       renderChecklist();
     }
 
@@ -2003,7 +2008,7 @@
 
       item.name = name;
       item.deadline = normalizeTime(deadline);
-      item.priority = editPriority;
+      item.priority = editPriority || autoCategory(name);
 
       editingId = null;
       editPriority = null;
@@ -2091,7 +2096,7 @@
         order: maxOrder + 1,
         id: 'a' + Date.now(),
         deadline: deadline,
-        priority: selectedPriority
+        priority: selectedPriority || autoCategory(name)
       });
 
       input.value = '';
@@ -2280,10 +2285,10 @@
       if (flat.length < 10) return { levers: [], n: flat.length };
 
       const withTime = { t: 0, d: 0 }, noTime = { t: 0, d: 0 };
-      const withPrio = { t: 0, d: 0 }, noPrio = { t: 0, d: 0 };
+      const catW = { t: 0, d: 0 }, catP = { t: 0, d: 0 };
       flat.forEach(i => {
         bump(normalizeTime(i.deadline) ? withTime : noTime, i.done);
-        bump(i.priority ? withPrio : noPrio, i.done);
+        bump(migrateCategory(i) === '업무' ? catW : catP, i.done);
       });
 
       // 하루 항목 수 구간별
@@ -2311,8 +2316,16 @@
 
       push('시간을 적으면', withTime, '시간 있음', noTime, '시간 없음',
            `시간 지정 비율 ${Math.round(withTime.t / flat.length * 100)}%`);
-      push('등급을 매기면', withPrio, '등급 있음', noPrio, '등급 없음',
-           `등급 지정 비율 ${Math.round(withPrio.t / flat.length * 100)}%`);
+      // 업무 vs 개인: 높은 쪽을 on, 낮은 쪽을 off로 (양쪽 5개 이상일 때만)
+      if (catW.t >= 5 && catP.t >= 5) {
+        const wHigh = rateOf(catW) >= rateOf(catP);
+        const hi = wHigh ? catW : catP, lo = wHigh ? catP : catW;
+        const weak = wHigh ? '개인' : '업무';
+        levers.push({ name: '업무·개인 중', onRate: rateOf(hi), onLbl: wHigh ? '업무' : '개인', on: hi,
+                      offRate: rateOf(lo), offLbl: weak, off: lo,
+                      delta: rateOf(hi) - rateOf(lo),
+                      note: `${weak} 항목이 더 자주 밀림`, weakCat: weak });
+      }
 
       // 하루 계획 분량: 가장 높은 구간 vs 가장 낮은 구간 (구간당 10개 이상일 때만)
       const sizeList = Object.entries(sizeBuckets).filter(([, v]) => v.t >= 10);
@@ -2341,7 +2354,7 @@
 
       levers.sort((a, b) => b.delta - a.delta);
       return { levers: levers.filter(l => l.delta >= 5), n: flat.length,
-               withTime, noTime, withPrio, noPrio, sizeBuckets, dowB, dowNames };
+               withTime, noTime, catW, catP, sizeBuckets, dowB, dowNames };
     }
 
     // 밀린 약속: 여러 날 올렸지만 끝내 못 끝낸 항목
@@ -2439,10 +2452,10 @@
       const done = flat.filter(i => i.done).length;
       const rate = total > 0 ? Math.round(done / total * 100) : 0;
 
-      // 우선순위별
-      const byPrio = { A: { t: 0, d: 0 }, B: { t: 0, d: 0 }, C: { t: 0, d: 0 }, N: { t: 0, d: 0 } };
+      // 업무/개인별
+      const byPrio = { '업무': { t: 0, d: 0 }, '개인': { t: 0, d: 0 } };
       flat.forEach(i => {
-        const p = byPrio[i.priority] ? i.priority : 'N';
+        const p = migrateCategory(i);
         byPrio[p].t++;
         if (i.done) byPrio[p].d++;
       });
@@ -2524,9 +2537,9 @@
     // ------------------------------------------
     const REVIEW_QUOTES = [
       { min: 80, t: '"탁월함은 습관이다." — 아리스토텔레스. 지금 수준을 기준선으로 굳혀라. 잘한 날을 표준으로 만들지 못하면 그저 운 좋은 한 주로 끝난다.' },
-      { min: 60, t: '"통제할 수 있는 것과 없는 것을 구분하라." — 에픽테토스. 거래처의 응답은 통제 밖이지만, 시간을 적고 등급을 매기는 건 100% 네 손 안이다.' },
+      { min: 60, t: '"통제할 수 있는 것과 없는 것을 구분하라." — 에픽테토스. 거래처의 응답은 통제 밖이지만, 시간을 적고 업무·개인을 나누는 건 100% 네 손 안이다.' },
       { min: 40, t: '"인간은 극복되어야 할 무엇이다." — 니체. 절반의 실행은 절반의 자신이다. 나머지 절반은 의지가 아니라 설계로 채운다.' },
-      { min: 0,  t: '"의지는 늘 자기를 속인다." — 쇼펜하우어. 마음을 다잡는 대신 조건을 바꿔라. 시간과 등급을 적는 30초가 하루를 바꾼다.' }
+      { min: 0,  t: '"의지는 늘 자기를 속인다." — 쇼펜하우어. 마음을 다잡는 대신 조건을 바꿔라. 시간과 분류를 적는 30초가 하루를 바꾼다.' }
     ];
 
     function pickQuote(rate) {
@@ -2600,12 +2613,13 @@
         out.push(['&#9203;', `<b>'${escapeHtml(z.name)}'</b>${josa(z.name, ['은', '는'])} ${z.misses}번 적고 ${z.ageDays}일째 못 끝냈다. 미루는 항목은 시간이 없는 게 아니라 결심이 없는 항목이다.`]);
       }
 
-      // 6. A급 실행력
-      const A = s.byPrio.A;
-      if (A.t >= 3) {
-        const aRate = rateOf(A);
-        if (aRate >= s.rate + 10) out.push(['&#127919;', `A급 완료율 <b>${aRate}%</b> — 중요한 걸 먼저 끝낸다. 이 순서 감각은 유지하라.`]);
-        else if (aRate < s.rate) out.push(['&#128680;', `A급 완료율이 <b>${aRate}%</b>로 전체(${s.rate}%)보다 낮다. 가장 중요한 일이 가장 먼저 밀리고 있다.`]);
+      // 6. 업무/개인 균형
+      const W = s.byPrio['업무'], P = s.byPrio['개인'];
+      if (W.t >= 3 && P.t >= 3) {
+        const wRate = rateOf(W), pRate = rateOf(P);
+        if (wRate >= pRate + 15) out.push(['&#128680;', `업무 <b>${wRate}%</b> vs 개인 <b>${pRate}%</b>. 회사 일은 돌아가는데 내 일은 밀리고 있다 — 개인 항목에도 마감시간을 붙여라.`]);
+        else if (pRate >= wRate + 15) out.push(['&#128680;', `개인 <b>${pRate}%</b> vs 업무 <b>${wRate}%</b>. 업무 항목이 밀리고 있다 — 거래처 방문은 시간을 못 박고 오전에 배치하라.`]);
+        else out.push(['&#9878;', `업무 ${wRate}% / 개인 ${pRate}% — 양쪽 균형이 잡혀 있다. 이 배분을 유지하라.`]);
       }
 
       // 7. 완주일 / 스트릭
@@ -2625,20 +2639,19 @@
 
       // 1) 최대 레버를 규칙으로
       const timeLever = lev.levers.find(l => l.name === '시간을 적으면');
-      const prioLever = lev.levers.find(l => l.name === '등급을 매기면');
+      const catLever = lev.levers.find(l => l.name === '업무·개인 중');
       if (timeLever) {
         const cur = lev.withTime ? Math.round(lev.withTime.t / (lev.withTime.t + lev.noTime.t) * 100) : 0;
         rx.push(`매일 항목에 <b>마감시간을 적는다</b>. 지금 시간 지정 비율은 ${cur}% — 이걸 70%까지 올리면 완료율이 ${timeLever.offRate}%대에서 ${timeLever.onRate}%대로 간다. ("오전10시 지유병원"처럼 적으면 자동 인식)`);
       }
-      if (prioLever && rx.length < 3) {
-        const cur = lev.withPrio ? Math.round(lev.withPrio.t / (lev.withPrio.t + lev.noPrio.t) * 100) : 0;
-        rx.push(`하루 <b>A급은 최대 2개</b>만 지정하고 그건 무조건 끝낸다. 등급 지정 항목은 ${prioLever.onRate}%, 미지정은 ${prioLever.offRate}% — 현재 지정 비율 ${cur}%.`);
+      if (catLever && rx.length < 3) {
+        rx.push(`<b>${catLever.weakCat} 항목</b>이 약하다 (${catLever.weakCat} ${catLever.offRate}% vs ${catLever.onLbl} ${catLever.onRate}%). ${catLever.weakCat} 항목은 하루 3개 이내로 줄이고 반드시 마감시간을 붙인다.`);
       }
 
       // 2) 밀린 약속 청산
       if (stalled.length > 0) {
         const names = stalled.slice(0, 2).map(z => `'${escapeHtml(z.name)}'(${z.ageDays}일째)`).join(', ');
-        rx.push(`<b>밀린 약속부터 청산</b>: ${names}. 아래 [오늘로] 버튼으로 오늘 목록에 A급으로 올리고, 시간까지 못 박아라. 못 할 일이면 목록에서 지워라 — 끌고 다니는 게 가장 비싸다.`);
+        rx.push(`<b>밀린 약속부터 청산</b>: ${names}. 아래 [오늘로] 버튼으로 오늘 목록에 올리고, 시간까지 못 박아라. 못 할 일이면 목록에서 지워라 — 끌고 다니는 게 가장 비싸다.`);
       }
 
       // 3) 약한 요일 방어
@@ -2661,7 +2674,7 @@
       }
 
       if (rx.length < 3) {
-        rx.push(`가장 자주 놓친 항목에 <b>마감시간과 A급</b>을 붙여 다시 올려라. 같은 방식으로 다시 적으면 결과도 같다.`);
+        rx.push(`가장 자주 놓친 항목에 <b>마감시간</b>을 붙여 다시 올려라. 같은 방식으로 다시 적으면 결과도 같다.`);
       }
 
       return rx.slice(0, 3);
@@ -2714,7 +2727,7 @@
       switchTab('checklist', document.querySelectorAll('.tab-btn')[0]);
     }
 
-    // 밀린 약속을 오늘 목록으로 (A급으로 올림 — 등급 지정이 완료율을 올리므로)
+    // 밀린 약속을 오늘 목록으로 (분류는 항목명으로 자동 판별)
     async function pullToToday(idx) {
       const z = stalledCache[idx];
       if (!z) return;
@@ -2729,12 +2742,12 @@
         const maxOrder = checklistItems.reduce((max, i) => Math.max(max, i.order || 0), 0);
         checklistItems.push({
           name: z.name, done: false, type: '추가', order: maxOrder + 1,
-          id: 'a' + Date.now(), deadline: null, priority: 'A'
+          id: 'a' + Date.now(), deadline: null, priority: autoCategory(z.name)
         });
         renderChecklist();
         await saveChecklist();
         statsLong = null;   // 데이터 바뀌었으니 캐시 무효화
-        showToast(`'${z.name}' 오늘 목록에 A급으로 추가됨`);
+        showToast(`'${z.name}' 오늘 목록에 추가됨`);
       }
       switchTab('checklist', document.querySelectorAll('.tab-btn')[0]);
     }
@@ -2873,7 +2886,7 @@
                 </div>
                 <button class="pull-btn" onclick="pullToToday(${i})">오늘로</button>
               </div>`).join('')}
-            <div class="lever-note" style="margin-top:8px;">오늘로 가져오면 A급으로 올라갑니다. 할 생각이 없는 항목은 지우는 게 낫습니다.</div>
+            <div class="lever-note" style="margin-top:8px;">오늘로 가져오면 오늘 목록에 추가됩니다. 할 생각이 없는 항목은 지우는 게 낫습니다.</div>
           </div>`;
       }
 
@@ -2891,21 +2904,21 @@
         return;
       }
 
-      // 5) 우선순위별
-      const prioRows = [['A', 'A급 (중요)'], ['B', 'B급'], ['C', 'C급'], ['N', '미지정']]
+      // 5) 업무/개인별
+      const prioRows = [['업무', '업무'], ['개인', '개인']]
         .filter(([k]) => s.byPrio[k].t > 0)
         .map(([k, name]) => {
           const p = s.byPrio[k];
           const r = Math.round(p.d / p.t * 100);
           return `<div class="bar-row">
-                    <span class="bar-name"><span class="prio-tag ${k}">${k === 'N' ? '-' : k}</span></span>
+                    <span class="bar-name"><span class="prio-tag ${CATEGORY_CLASS[k]}">${name}</span></span>
                     <div class="bar-track"><div class="bar-fill" style="width:${r}%"></div></div>
                     <span class="bar-val">${p.d}/${p.t} (${r}%)</span>
                   </div>`;
         }).join('');
       html += `
         <div class="stats-section">
-          <h3>&#127919; 우선순위별 분석</h3>
+          <h3>&#127919; 업무/개인별 분석</h3>
           ${prioRows}
         </div>`;
 
