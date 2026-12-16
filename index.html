@@ -109,6 +109,28 @@
       display: flex;
     }
 
+    /* 백그라운드 동기화 표시 (화면을 막지 않는 상단 얇은 바) */
+    .sync-bar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      z-index: 1001;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity .2s;
+      pointer-events: none;
+    }
+    .sync-bar.active { opacity: 1; }
+    .sync-bar::after {
+      content: '';
+      position: absolute;
+      top: 0; left: -40%;
+      width: 40%; height: 100%;
+      background: rgba(255,255,255,0.9);  /* 파란 헤더 위에서 보이도록 흰색 */
+      animation: syncSlide 1s ease-in-out infinite;
+    }
+    @keyframes syncSlide { to { left: 100%; } }
+
     .spinner {
       width: 40px;
       height: 40px;
@@ -1329,6 +1351,7 @@
   <div class="loading-overlay" id="loading">
     <div class="spinner"></div>
   </div>
+  <div class="sync-bar" id="syncBar"></div>
 
   <!-- Tab 1: Checklist -->
   <div class="tab-content active" id="tab-checklist">
@@ -1482,6 +1505,13 @@
       loadChecklist();
       loadMonthlyPlan();
       registerServiceWorker();
+
+      // 통계용 90일 데이터는 첫 화면이 뜬 뒤 미리 받아둠 → 통계 탭 즉시 표시
+      setTimeout(() => {
+        if (!statsLong) statsLong = loadStatsCache();
+        const stale = !statsLong || !statsLong.at || Date.now() - statsLong.at > STATS_REFRESH_MS;
+        if (stale && getApiUrl()) refreshLongRange();
+      }, 2500);
     });
 
     function registerServiceWorker() {
@@ -1617,39 +1647,54 @@
       document.getElementById('loading').classList.toggle('active', show);
     }
 
+    // 백그라운드 동기화 표시 (중첩 호출 카운트)
+    let syncCount = 0;
+    function showSync(on) {
+      syncCount = Math.max(0, syncCount + (on ? 1 : -1));
+      document.getElementById('syncBar').classList.toggle('active', syncCount > 0);
+    }
+
     // ==========================================
     // Monthly Plan Logic
     // ==========================================
+    let monthlyEditSeq = 0;   // 서버 응답 대기 중 월계획을 수정했는지 판별용
+
     async function loadMonthlyPlan() {
       const ym = getYearMonth();
 
-      if (getApiUrl()) {
-        const data = await apiGet('getMonthlyPlan', { yearMonth: ym });
-        if (data && !data.error) {
-          const remoteItems = dedupeById(data.items || []);
-          const localRaw = localStorage.getItem(MONTHLY_PLAN_PREFIX + ym);
-          const localItems = localRaw ? JSON.parse(localRaw) : [];
-          // 원격 데이터가 있으면 사용, 없으면 로컬 유지
-          if (remoteItems.length > 0 || localItems.length === 0) {
-            monthlyPlanItems = remoteItems;
-            localStorage.setItem(MONTHLY_PLAN_PREFIX + ym, JSON.stringify(monthlyPlanItems));
-          } else {
-            // 서버는 비었고 이 기기에만 있으면 서버로 올려 다른 기기와 공유
-            monthlyPlanItems = localItems;
-            saveMonthlyPlanData();
-          }
-          renderMonthlyPlan();
-          return;
-        }
-      }
-
+      // 1) 로컬 먼저 즉시 표시
       const local = localStorage.getItem(MONTHLY_PLAN_PREFIX + ym);
       monthlyPlanItems = local ? JSON.parse(local) : [];
       renderMonthlyPlan();
+
+      if (!getApiUrl()) return;
+
+      // 2) 서버 최신본은 뒤에서 받아 반영
+      const seqAtStart = monthlyEditSeq;
+      showSync(true);
+      const data = await apiGet('getMonthlyPlan', { yearMonth: ym });
+      showSync(false);
+      if (!data || data.error) return;
+      // 응답 오는 사이 이 기기에서 수정했으면 그 수정본(이미 서버로 전송됨)을 유지
+      if (monthlyEditSeq !== seqAtStart) return;
+
+      const remoteItems = dedupeById(data.items || []);
+      const localItems = monthlyPlanItems;
+      if (remoteItems.length > 0 || localItems.length === 0) {
+        if (JSON.stringify(remoteItems) !== JSON.stringify(localItems)) {
+          monthlyPlanItems = remoteItems;
+          localStorage.setItem(MONTHLY_PLAN_PREFIX + ym, JSON.stringify(monthlyPlanItems));
+          renderMonthlyPlan();
+        }
+      } else {
+        // 서버는 비었고 이 기기에만 있으면 서버로 올려 다른 기기와 공유
+        saveMonthlyPlanData();
+      }
     }
 
     function saveMonthlyPlanData() {
       const ym = getYearMonth();
+      monthlyEditSeq++;
       localStorage.setItem(MONTHLY_PLAN_PREFIX + ym, JSON.stringify(monthlyPlanItems));
 
       if (!getApiUrl()) return;
@@ -1848,33 +1893,88 @@
     // ==========================================
     // Checklist Logic
     // ==========================================
+    // 날짜별 서버 동기화 진행 상태: { base: 요청 시점 로컬 스냅샷, dirty: 대기 중 편집 여부 }
+    const checklistSync = {};
+
     async function loadChecklist() {
       const dateStr = formatDate(currentDate);
       editingId = null;   // 날짜 이동/재로드 시 수정 모드 해제
 
-      if (getApiUrl()) {
-        showLoading(true);
-        const data = await apiGet('getChecklist', { date: dateStr });
-        showLoading(false);
-
-        if (data && !data.error) {
-          const remoteItems = normalizeItems(dedupeById(data.items || []));
-          const localItems = loadLocalChecklist(dateStr) || [];
-          // 원격 데이터가 있으면 사용, 없으면 로컬 유지
-          if (remoteItems.length > 0 || localItems.length === 0) {
-            checklistItems = remoteItems;
-            saveLocalChecklist(dateStr, checklistItems);
-          } else {
-            checklistItems = normalizeItems(localItems);
-          }
-          renderChecklist();
-          return;
-        }
-      }
-
+      // 1) 이 기기 로컬본을 즉시 표시 (서버 응답 기다리지 않음)
       const local = loadLocalChecklist(dateStr);
       checklistItems = normalizeItems(local || []);
       renderChecklist();
+
+      if (!getApiUrl()) return;
+      if (checklistSync[dateStr]) return checklistSync[dateStr].promise;  // 같은 날짜 동기화 진행 중
+
+      // 로컬 기록이 없는 날짜는 서버 응답 전에 편집하면 서버본을 덮어쓸 수 있어 기존처럼 화면을 막음
+      const blocking = local === null;
+      const st = { base: JSON.parse(JSON.stringify(checklistItems)), dirty: false };
+      checklistSync[dateStr] = st;
+      st.promise = (async () => {
+        blocking ? showLoading(true) : showSync(true);
+        let data = null;
+        try {
+          data = await apiGet('getChecklist', { date: dateStr });
+        } finally {
+          blocking ? showLoading(false) : showSync(false);
+          delete checklistSync[dateStr];
+        }
+        applyRemoteChecklist(dateStr, data, st);
+      })();
+      return st.promise;
+    }
+
+    // 2) 서버 응답 반영: 대기 중 편집이 없으면 서버본, 있으면 3-way 병합 후 서버로 재전송
+    function applyRemoteChecklist(dateStr, data, st) {
+      const localNow = normalizeItems(loadLocalChecklist(dateStr) || []);
+      if (!data || data.error) {
+        if (st.dirty) pushChecklist(dateStr);   // 서버 조회 실패여도 편집분은 전송 시도
+        return;
+      }
+      const remoteItems = normalizeItems(dedupeById(data.items || []));
+      let merged;
+      if (remoteItems.length === 0 && localNow.length > 0) {
+        merged = localNow;                        // 서버 비었으면 로컬 유지 (기존 정책)
+      } else if (st.dirty) {
+        merged = mergeChecklist(st.base, localNow, remoteItems);
+      } else {
+        merged = remoteItems;
+      }
+      saveLocalChecklist(dateStr, merged);
+      updateStatsCacheDay(dateStr, merged);
+      if (st.dirty) pushChecklist(dateStr);
+
+      // 지금 보고 있는 날짜이고 내용이 달라졌을 때만 다시 그림 (깜빡임 방지)
+      if (formatDate(currentDate) === dateStr &&
+          JSON.stringify(merged) !== JSON.stringify(checklistItems)) {
+        checklistItems = merged;
+        renderChecklist();
+      }
+    }
+
+    // 3-way 병합 (기준=요청 시점 로컬, 로컬=현재 이 기기, 원격=서버)
+    //  - 이 기기에서 삭제한 항목은 제거 / 수정한 항목은 이 기기 값 / 추가한 항목은 뒤에 붙임
+    //  - 그 외에는 서버 값 (다른 기기 변경분 반영)
+    function mergeChecklist(base, local, remote) {
+      const key = it => it.id || (it.name + '|' + (it.deadline || ''));
+      const baseMap = new Map(base.map(i => [key(i), JSON.stringify(i)]));
+      const localMap = new Map(local.map(i => [key(i), i]));
+      const remoteKeys = new Set();
+      const out = [];
+      remote.forEach(r => {
+        const k = key(r);
+        remoteKeys.add(k);
+        if (baseMap.has(k) && !localMap.has(k)) return;
+        const l = localMap.get(k);
+        out.push(l && JSON.stringify(l) !== baseMap.get(k) ? l : r);
+      });
+      local.forEach(l => {
+        const k = key(l);
+        if (!remoteKeys.has(k) && !baseMap.has(k)) out.push(l);
+      });
+      return out;
     }
 
     // 정렬: 1) 마감시간 이른 순(시간 없는 항목은 아래) 2) 업무 > 개인 3) 입력순
@@ -2112,9 +2212,16 @@
     async function saveChecklist() {
       const dateStr = formatDate(currentDate);
       saveLocalChecklist(dateStr, checklistItems);
+      updateStatsCacheDay(dateStr, checklistItems);
 
       if (!getApiUrl()) return;
 
+      // 서버 조회 대기 중이면 전송 보류 → 응답 오면 병합 후 한 번에 전송
+      if (checklistSync[dateStr]) { checklistSync[dateStr].dirty = true; return; }
+      pushChecklist(dateStr);
+    }
+
+    function pushChecklist(dateStr) {
       // 연타 시 동시 전송 → 서버에서 중복 저장되는 경합 방지: 날짜별로 직렬화
       enqueueSave('cl_' + dateStr, async () => {
         const items = loadLocalChecklist(dateStr) || []; // 전송 시점의 최신본
@@ -2246,28 +2353,67 @@
       return list;
     }
 
+    // 90일 캐시는 localStorage에도 보관 → 앱 재실행 후 통계 탭도 즉시 표시
+    const STATS_CACHE_KEY = 'daily_stats_long_v1';
+    const STATS_REFRESH_MS = 60 * 1000;   // 1분 안에 다시 열면 서버 재조회 생략
+    let statsFetching = null;
+
+    function loadStatsCache() {
+      try {
+        const raw = localStorage.getItem(STATS_CACHE_KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) { return null; }
+    }
+
+    function persistStatsCache() {
+      try { localStorage.setItem(STATS_CACHE_KEY, JSON.stringify(statsLong)); } catch (e) {}
+    }
+
+    // 체크리스트 저장/동기화 시 통계 캐시의 해당 날짜도 갱신
+    function updateStatsCacheDay(dateStr, items) {
+      if (!statsLong) statsLong = loadStatsCache();
+      if (!statsLong || !statsLong.days) return;
+      if (items && items.length > 0) statsLong.days[dateStr] = normalizeItems(items);
+      else delete statsLong.days[dateStr];
+      persistStatsCache();
+    }
+
+    // 서버에서 최근 90일 재조회 (동시 호출은 하나로 합침)
+    function refreshLongRange() {
+      if (statsFetching) return statsFetching;
+      statsFetching = (async () => {
+        const dates = longRangeDates();
+        const key = dates[0] + '_' + dates[dates.length - 1];
+        let days = null;
+        if (getApiUrl()) {
+          const data = await apiGet('getChecklistRange', { start: dates[0], end: dates[dates.length - 1] });
+          if (data && !data.error && data.days) {
+            Object.keys(data.days).forEach(d => { data.days[d] = normalizeItems(dedupeById(data.days[d])); });
+            days = data.days;
+          }
+        }
+        if (!days) {
+          if (statsLong && statsLong.key === key) return statsLong;  // 실패 시 기존 캐시 유지
+          // range API가 안 되면 로컬 데이터만 사용 (90회 개별 조회는 하지 않음)
+          days = {};
+          dates.forEach(d => {
+            const loc = loadLocalChecklist(d);
+            if (loc && loc.length > 0) days[d] = normalizeItems(loc);
+          });
+        }
+        statsLong = { key, days, dates, at: Date.now() };
+        persistStatsCache();
+        return statsLong;
+      })().finally(() => { statsFetching = null; });
+      return statsFetching;
+    }
+
     async function fetchLongRange() {
+      if (!statsLong) statsLong = loadStatsCache();
       const dates = longRangeDates();
       const key = dates[0] + '_' + dates[dates.length - 1];
       if (statsLong && statsLong.key === key) return statsLong.days;
-
-      let days = {};
-      if (getApiUrl()) {
-        const data = await apiGet('getChecklistRange', { start: dates[0], end: dates[dates.length - 1] });
-        if (data && !data.error && data.days) {
-          Object.keys(data.days).forEach(d => { data.days[d] = normalizeItems(dedupeById(data.days[d])); });
-          days = data.days;
-        }
-      }
-      // range API가 안 되면 로컬 데이터만 사용 (90회 개별 조회는 하지 않음)
-      if (Object.keys(days).length === 0) {
-        dates.forEach(d => {
-          const loc = loadLocalChecklist(d);
-          if (loc && loc.length > 0) days[d] = normalizeItems(loc);
-        });
-      }
-      statsLong = { key, days, dates };
-      return days;
+      return (await refreshLongRange()).days;
     }
 
     // 완료율 계산 헬퍼
@@ -2432,15 +2578,60 @@
       return Math.round(dn / t * 100);
     }
 
+    // 기간이 90일 캐시 안이면 캐시에서 잘라 씀 (미래 날짜는 로컬 기록)
+    function sliceFromLong(dates, long) {
+      const today = formatDate(new Date());
+      const days = {};
+      dates.forEach(d => {
+        if (long.days[d]) days[d] = long.days[d];
+        else if (d > today) {
+          const loc = loadLocalChecklist(d);
+          if (loc && loc.length > 0) days[d] = normalizeItems(loc);
+        }
+      });
+      return days;
+    }
+
+    let statsLoadSeq = 0;
     async function loadStats() {
       const { dates, label } = getStatsRange();
       document.getElementById('statsPeriodLabel').textContent = label;
+      const seq = ++statsLoadSeq;
+      const isCurrent = () => seq === statsLoadSeq &&
+        document.getElementById('tab-stats').classList.contains('active');
 
-      showLoading(true);
-      const [days, days90] = await Promise.all([fetchRangeItems(dates), fetchLongRange()]);
-      showLoading(false);
+      if (!statsLong) statsLong = loadStatsCache();
+      const longDates = longRangeDates();
+      const inLong = dates[0] >= longDates[0];
 
-      renderStats(dates, days, days90);
+      if (!inLong) {
+        // 90일보다 과거 기간: 서버 조회 필요 (기존 방식)
+        showLoading(true);
+        const [days, days90] = await Promise.all([fetchRangeItems(dates), fetchLongRange()]);
+        showLoading(false);
+        if (seq === statsLoadSeq) renderStats(dates, days, days90);
+        return;
+      }
+
+      const fresh = statsLong && statsLong.key === longDates[0] + '_' + longDates[longDates.length - 1] &&
+        statsLong.at && Date.now() - statsLong.at < STATS_REFRESH_MS;
+
+      if (statsLong && statsLong.days) {
+        // 캐시로 즉시 그리고, 뒤에서 서버 최신본 받아 다시 그림
+        renderStats(dates, sliceFromLong(dates, statsLong), statsLong.days);
+        if (fresh) return;
+        showSync(true);
+        try {
+          const long = await refreshLongRange();
+          if (isCurrent()) renderStats(dates, sliceFromLong(dates, long), long.days);
+        } finally { showSync(false); }
+      } else {
+        // 최초 1회 (캐시 없음)
+        showLoading(true);
+        let long;
+        try { long = await refreshLongRange(); } finally { showLoading(false); }
+        if (seq === statsLoadSeq) renderStats(dates, sliceFromLong(dates, long), long.days);
+      }
     }
 
     function analyzeStats(dates, days) {
@@ -2745,8 +2936,7 @@
           id: 'a' + Date.now(), deadline: null, priority: autoCategory(z.name)
         });
         renderChecklist();
-        await saveChecklist();
-        statsLong = null;   // 데이터 바뀌었으니 캐시 무효화
+        await saveChecklist();   // 통계 캐시의 오늘 날짜도 함께 갱신됨
         showToast(`'${z.name}' 오늘 목록에 추가됨`);
       }
       switchTab('checklist', document.querySelectorAll('.tab-btn')[0]);
