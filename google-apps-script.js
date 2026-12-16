@@ -5,7 +5,7 @@
 //   - 조회: CacheService에 날짜별 데이터 캐시 → 시트를 매번 읽지 않음
 //   - 저장: 행 1줄씩 삭제 → 연속 구간 한 번에 삭제(deleteRows), 캐시 즉시 갱신
 //   - 날짜 변환/시간대 조회 메모화, 시트 수동 수정 시 onEdit로 캐시 무효화
-//   - 트리거설치() 1회 실행 → 5시간마다 캐시 미리 채움(첫 조회도 빠르게)
+//   - (예열 트리거는 추가 권한 승인 필요해 제외 — 캐시 만료 시 첫 조회 1회만 시트 읽음)
 // v3 변경: getChecklistRange(기간 조회, 통계용) 추가 / 구글 캘린더 연동 제거
 // 업데이트 방법: script.google.com에서 기존 프로젝트 코드 전체 교체 후
 //   배포 → 배포 관리 → 연필 아이콘 → 버전 "새 버전" → 배포 (URL 유지됨)
@@ -531,27 +531,6 @@ function onEdit(e) {
     if (name === CHECKLIST_SHEET) cache.remove(IDX_KEY);
     else if (name === MONTHLY_PLAN_SHEET) cache.remove(MP_KEY);
   } catch (err) {}
-}
-
-/**
- * 캐시 미리 채우기 (5시간마다 자동 실행 → 6시간 캐시가 비지 않게)
- */
-function warmCache() {
-  rebuildCache();
-  CacheService.getScriptCache().remove(MP_KEY);
-  readAllMonthlyPlans();
-}
-
-/**
- * [최초 1회 수동 실행] 캐시 자동 채우기 트리거 설치
- */
-function 트리거설치() {
-  ScriptApp.getProjectTriggers()
-    .filter(t => t.getHandlerFunction() === 'warmCache')
-    .forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('warmCache').timeBased().everyHours(5).create();
-  warmCache();
-  Logger.log('트리거 설치 + 캐시 채움 완료');
 }
 
 /**
